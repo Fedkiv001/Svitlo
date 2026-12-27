@@ -1,0 +1,11 @@
+import Foundation
+let feed = Feed(fact:.init(data:["1798236000":["GPV1.2":Dictionary(uniqueKeysWithValues:(1...24).map{(String($0),"yes")})]]),regionId:"Ternopil")
+let date = Date(timeIntervalSince1970:1798236000)
+assert(feed.days(date)[0].slots == Array(repeating:1,count:48))
+assert(feed.days(date)[1].slots.allSatisfy{$0==0})
+let mock = Feed(fact:.init(data:["1798236000":["GPV1.2":["1":"first","12":"second","13":"no","24":"no"]],"1798322400":["GPV1.2":["1":"no"]]]),regionId:"Ternopil")
+let events = combined(mock.days(date))
+assert(events.count == 3 && events[1].label == "11:30 – 13:00")
+assert(stamp(events[0].reminder) == "23:45" && stamp(events[1].reminder) == "11:15")
+assert(events[2].end.timeIntervalSince(events[2].start) == 7200)
+print("Schedule checks passed")
