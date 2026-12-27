@@ -12,16 +12,16 @@ func stamp(_ date: Date, _ format: String = "HH:mm") -> String {
     f.dateFormat = format
     return f.string(from:date)
 }
-struct Feed: Decodable {
-    struct Fact: Decodable {
+struct Feed: Codable {
+    struct Fact: Codable {
         let data: [String:[String:[String:String]]]
     }
     let fact: Fact
     let regionId: String
-    func days(_ now:Date) -> [Day] {
+    func days(_ now:Date, group:String = "1.2") -> [Day] {
         (0...1).map { offset in
             let date = kyiv.date(byAdding:.day,value:offset,to:kyiv.startOfDay(for:now))!
-            let values = fact.data[String(Int(date.timeIntervalSince1970))]?["GPV1.2"]
+            let values = fact.data[String(Int(date.timeIntervalSince1970))]?["GPV" + group]
             var slots = [String:Int]()
             for h in 0..<24 {
                 let pair:[Int]

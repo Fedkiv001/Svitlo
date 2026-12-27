@@ -1,7 +1,6 @@
 import SwiftUI
 import UserNotifications
 
-let source = URL(string:"https://raw.githubusercontent.com/yaroslav2901/OE_OUTAGE_DATA/main/data/Ternopiloblenerho.json")!
 let mint = Color(red:0.48,green:0.92,blue:0.78)
 let amber = Color(red:1,green:0.73,blue:0.34)
 let center = UNUserNotificationCenter.current()
@@ -14,41 +13,89 @@ let defaults = UserDefaults.standard
     @Published var loading = false
     @Published var allowed = false
     @Published var issue = false
-    @Published var checked = defaults.object(forKey:"checked") as? Date
-    var days:[Day] { (feed ?? Feed(fact:.init(data:[:]),regionId:"Ternopil")).days(now) }
+    @Published var checked:Date?
+    @Published var source:URL = Provider.toe.source
+    private var generation = UUID()
+    @Published var location: Location = .original
+    var showAddress: () -> Void = {}
+    private var scheduling = false
+    private var rerun = false
+    var days:[Day] { (feed ?? Feed(fact:.init(data:[:]),regionId:location.provider.regionID)).days(now,group:location.group) }
     init() {
-        if let data = defaults.data(forKey:"feed") { feed = try? JSONDecoder().decode(Feed.self,from:data) }
+        if let data = defaults.data(forKey:"location"), let saved = try? JSONDecoder().decode(Location.self,from:data) { location = saved }
+        restore()
+    }
+    func restore() {
+        let provider = location.provider
+        let key = provider.slug
+        source = defaults.bool(forKey:"mirror."+key) ? Provider.mirror:provider.source
+        checked = defaults.object(forKey:"checked."+key) as? Date
+        feed = nil
+        if let data = defaults.data(forKey:"feed."+key) ?? (provider == .toe ? defaults.data(forKey:"feed"):nil),
+           let parsed = try? JSONDecoder().decode(Feed.self,from:data), parsed.regionId == provider.regionID {
+            feed = parsed
+        }
     }
     func refresh() async {
         guard !loading else { return }
+        let active = generation
+        let provider = location.provider
         loading = true
-        defer { loading = false }
+        defer { if active == generation { loading = false } }
         do {
-            let (data,response) = try await URLSession.shared.data(for: URLRequest(url:source,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:20))
-            let parsed = try JSONDecoder().decode(Feed.self,from:data)
-            guard (response as? HTTPURLResponse)?.statusCode == 200, parsed.regionId == "Ternopil" else { throw URLError(.badServerResponse) }
+            let (parsed,url) = try await provider.fetch()
+            guard active == generation else { return }
             feed = parsed
+            source = url
             checked = Date()
-            defaults.set(data,forKey:"feed")
-            defaults.set(checked,forKey:"checked")
+            defaults.set(try JSONEncoder().encode(parsed),forKey:"feed."+provider.slug)
+            defaults.set(url == Provider.mirror,forKey:"mirror."+provider.slug)
+            defaults.set(checked,forKey:"checked."+provider.slug)
             offline = false
-        } catch { offline = true }
+        } catch {
+            guard active == generation else { return }
+            offline = true
+        }
         now = Date()
         await schedule()
     }
+    func apply(_ next:Location) async {
+        generation = UUID()
+        loading = false
+        offline = false
+        location = next
+        restore()
+        defaults.set(try? JSONEncoder().encode(next),forKey:"location")
+        now = Date()
+        await schedule()
+        await refresh()
+    }
     func schedule() async {
+        if scheduling { rerun = true; return }
+        scheduling = true
+        repeat {
+            rerun = false
+            await reconcile()
+        } while rerun
+        scheduling = false
+    }
+    private func reconcile() async {
         let settings = await center.notificationSettings()
         allowed = [.authorized,.provisional].contains(settings.authorizationStatus)
-        guard allowed,feed != nil else { return }
+        guard allowed,feed != nil else {
+            center.removeAllPendingNotificationRequests()
+            return
+        }
         let pending = await center.pendingNotificationRequests().filter{$0.identifier.hasPrefix("off-")}
+        let selected = location
         var keep = Set<String>()
         issue = false
         for event in combined(days) where event.start > Date() {
-            let id = "off-" + String(Int(event.start.timeIntervalSince1970))
+            let id = "off-" + selected.provider.slug + "-" + selected.group + "-" + selected.city + "-" + String(Int(event.start.timeIntervalSince1970))
             keep.insert(id)
-            if pending.contains(where:{$0.identifier == id}) || defaults.bool(forKey:id) { continue }
+            if pending.contains(where:{$0.identifier == id}) || (event.reminder <= Date() && defaults.bool(forKey:id)) { continue }
             let content = UNMutableNotificationContent()
-            content.title = "Тернопіль · Група 1.2"
+            content.title = selected.city + " · Група " + selected.group
             content.body = "Планове відключення о " + stamp(event.start) + " за Києвом."
             content.sound = .default
             let delay = event.reminder.timeIntervalSinceNow
@@ -62,7 +109,7 @@ let defaults = UserDefaults.standard
         center.removePendingNotificationRequests(withIdentifiers:obsolete)
         for id in obsolete { defaults.removeObject(forKey:id) }
         for id in defaults.dictionaryRepresentation().keys where id.hasPrefix("off-") {
-            if let ts = Double(id.dropFirst(4)), ts < Date().timeIntervalSince1970 { defaults.removeObject(forKey:id) }
+            if let ts = Double(id.split(separator:"-").last ?? ""), ts < Date().timeIntervalSince1970 { defaults.removeObject(forKey:id) }
         }
     }
     func bell() async {
@@ -72,7 +119,7 @@ let defaults = UserDefaults.standard
         }
         let content = UNMutableNotificationContent()
         content.title = "Світло · Тест"
-        content.body = "Тернопіль, група 1.2. Нагадування за 15 хв до відключення."
+        content.body = location.city + ", група " + location.group + ". Нагадування за 15 хв до відключення."
         content.sound = .default
         do { try await center.add(.init(identifier:"test",content:content,trigger:UNTimeIntervalNotificationTrigger(timeInterval:2,repeats:false))) }
         catch { issue = true }
@@ -105,16 +152,19 @@ struct FullCard: View {
         VStack(alignment:.leading,spacing:14) {
             HStack {
                 Image(systemName:"bolt.fill").foregroundStyle(amber).font(.title2)
-                Text("Тернопіль").font(.system(size:18,weight:.bold))
-                Text("1.2").font(.headline).padding(.horizontal,9).padding(.vertical,4).background(.white.opacity(0.12),in:Capsule())
+                Text(model.location.city).font(.system(size:18,weight:.bold)).lineLimit(1).minimumScaleFactor(0.72).help(model.location.provider.name)
+                Text(model.location.group).fixedSize().font(.headline).padding(.horizontal,9).padding(.vertical,4).background(.white.opacity(0.12),in:Capsule())
                 Spacer()
+                Button(action:model.showAddress) { Image(systemName:"mappin.and.ellipse").foregroundStyle(mint).frame(width:19,height:24).contentShape(Rectangle()) }.help("Обрати адресу")
                 Button { Task { await model.bell() } } label: {
                     Image(systemName:model.allowed && !model.issue ? "bell.fill":"bell.slash.fill").foregroundStyle(model.allowed && !model.issue ? mint:amber)
                 }.help(model.allowed ? "Тестове сповіщення":"Дозволити сповіщення в параметрах macOS")
                 Button { Task { await model.refresh() } } label: { Image(systemName:"arrow.clockwise") }.disabled(model.loading).help("Оновити графік")
                 Menu {
-                    Link("Тернопільобленерго",destination:URL(string:"https://poweron.toe.com.ua/")!)
-                    Link("Джерело графіка",destination:source)
+                    Button("Обрати адресу…",action:model.showAddress)
+                    Divider()
+                    Link(model.location.provider.name,destination:model.location.provider.website)
+                    Link("Джерело графіка",destination:model.source)
                     Button("Завершити роботу") { NSApp.terminate(nil) }
                 } label: { Image(systemName:"ellipsis") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }.buttonStyle(.plain)
@@ -175,7 +225,7 @@ final class DesktopWindow: NSWindow {
         switch event.type {
         case .leftMouseDown:
             dragAnchor = nil
-            let toolbar = point.y >= frame.height - 38 && point.x >= frame.width - 74
+            let toolbar = point.y >= frame.height - 38 && point.x >= frame.width - 100
             let permission = hasPermissionButton() && point.y < 30 && point.x < 210
             if !toolbar && !permission {
                 dragAnchor = point
@@ -203,6 +253,29 @@ final class DesktopWindow: NSWindow {
     var window: DesktopWindow!
     let model = Model()
     var host: NSHostingView<Card>!
+    private var addressWindow:NSWindow?
+    func openAddress() {
+        if addressWindow == nil {
+            let panel = NSWindow(contentRect:NSRect(x:0,y:0,width:470,height:540),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+            panel.title = "Світло · Вибір адреси"
+            panel.isReleasedWhenClosed = false
+            panel.center()
+            addressWindow = panel
+        }
+        guard let panel = addressWindow else { return }
+        panel.contentView = NSHostingView(rootView:AddressView(current:model.location) { [weak self] next in
+            guard let self else { return }
+            self.addressWindow?.close()
+            if let next {
+                Task {
+                    await self.model.apply(next)
+                    self.resize()
+                }
+            }
+        })
+        NSApp.activate(ignoringOtherApps:true)
+        panel.makeKeyAndOrderFront(nil)
+    }
     static func main() {
         let app = NSApplication.shared
         let delegate = App()
@@ -219,6 +292,7 @@ final class DesktopWindow: NSWindow {
     }
     func applicationDidFinishLaunching(_ notification:Notification) {
         center.delegate = self
+        model.showAddress = { [weak self] in self?.openAddress() }
         host = NSHostingView(rootView:Card(model:model))
         if CommandLine.arguments.contains("--preview") {
             let renderer = ImageRenderer(content:Card(model:model))
@@ -242,6 +316,7 @@ final class DesktopWindow: NSWindow {
         window.setFrameAutosaveName("Ternopil")
         resize()
         window.orderFrontRegardless()
+        if CommandLine.arguments.contains("--choose-address") { openAddress() }
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(wake),name:NSWorkspace.didWakeNotification,object:nil)
         Task {
             async let permission = center.requestAuthorization(options:[.alert,.sound])
