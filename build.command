@@ -12,8 +12,8 @@ cat > "$root/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>Svitlo</string>
 <key>CFBundleName</key><string>Світло</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>2</string>
-<key>CFBundleShortVersionString</key><string>2.0</string>
+<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>2.1</string>
 <key>LSUIElement</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>

@@ -168,14 +168,14 @@ struct FullCard: View {
                     Button("Завершити роботу") { NSApp.terminate(nil) }
                 } label: { Image(systemName:"ellipsis") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }.buttonStyle(.plain)
-            ForEach(Array(model.days.enumerated()),id:\.offset) { index, day in
+            if let day = model.days.first {
                 Divider()
                 VStack(alignment:.leading,spacing:7) {
                     HStack {
-                        Text(index == 0 ? "Сьогодні":"Завтра").font(.headline)
-                        Text(stamp(day.date,"d MMMM")).foregroundStyle(.secondary)
+                        Text("Сьогодні").font(.headline)
+                        Text(stamp(day.date,"d MMMM")).foregroundStyle(.white.opacity(0.84))
                         Spacer()
-                        if index == 0 { Text("Київ  " + stamp(model.now)).monospacedDigit().foregroundStyle(mint) }
+                        Text("Київ  " + stamp(model.now)).monospacedDigit().foregroundStyle(mint)
                     }
                     HStack(spacing:1) {
                         ForEach(0..<48,id:\.self) { i in
@@ -185,10 +185,10 @@ struct FullCard: View {
                     HStack { ForEach(0..<5,id:\.self) { i in
                         if i > 0 { Spacer() }
                         Text(String(format:"%02d",i*6))
-                    }}.font(.system(size:10,weight:.medium,design:.monospaced)).foregroundStyle(.secondary)
+                    }}.font(.system(size:10,weight:.medium,design:.monospaced)).foregroundStyle(.white.opacity(0.84))
                     if day.outages.isEmpty {
                         Text(day.slots.contains(0) ? "Немає актуального графіка":"Відключень за графіком немає")
-                            .foregroundStyle(day.slots.contains(0) ? Color.white.opacity(0.7):mint)
+                            .foregroundStyle(day.slots.contains(0) ? Color.white.opacity(0.88):mint)
                     } else {
                         Text(day.outages.map(\.label).joined(separator:"   ·   ")).foregroundStyle(amber).monospacedDigit().fixedSize(horizontal:false,vertical:true)
                     }
@@ -200,15 +200,11 @@ struct FullCard: View {
                 Text("Відключення")
                 Spacer()
                 Text(model.offline ? "Немає зв’язку" : model.loading ? "Оновлення…" : "Перевірено " + (model.checked.map{stamp($0)} ?? "—"))
-            }.font(.caption).foregroundStyle(.secondary)
-            if model.days.allSatisfy({ $0.slots.allSatisfy { $0 == 0 } }),
-               let last = model.feed?.fact.data.keys.compactMap({Double($0)}).max() {
-                Text("Останній графік у джерелі — " + stamp(Date(timeIntervalSince1970:last),"dd.MM.yyyy")).font(.caption).foregroundStyle(.secondary)
-            }
+            }.font(.caption).foregroundStyle(.white.opacity(0.84))
             if !model.allowed || model.issue {
                 Button(model.issue ? "Помилка сповіщень · Перевірити":"Увімкнути сповіщення за 15 хв") { Task { await model.bell() } }.buttonStyle(.plain).foregroundStyle(amber)
             }
-        }.padding(18).frame(width:346).background(LinearGradient(colors:[Color(red:0.09,green:0.19,blue:0.22),Color(red:0.06,green:0.09,blue:0.15)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:22))
+        }.padding(18).frame(width:346).background(LinearGradient(colors:[Color(red:0.09,green:0.19,blue:0.22),Color(red:0.06,green:0.09,blue:0.15)],startPoint:.topLeading,endPoint:.bottomTrailing).opacity(0.70),in:RoundedRectangle(cornerRadius:22))
         .overlay(RoundedRectangle(cornerRadius:22).stroke(.white.opacity(0.14),lineWidth:1))
         .environment(\.colorScheme,.dark)
     }
